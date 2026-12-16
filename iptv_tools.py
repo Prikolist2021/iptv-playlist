@@ -10,7 +10,35 @@ KEEP_PER_NAME = 1; MODE = 'theme'; SEPARATE_INT = True; SORT = True
 USE_FORCE_DROP = True; AUDIO_THREADS = 16
 
 # ================= скачивание плейлиста =================
-def download_playlist(url='https://raw.githubusercontent.com/IPTVRU2026/IPTVMIR/main/IPTV_MEGA_PLAYLIST.m3u'):
+SOURCES = [
+    'https://raw.githubusercontent.com/IPTVRU2026/IPTVMIR/main/IPTV_MEGA_PLAYLIST.m3u',
+    'https://ngrch.github.io/iptv/ru.m3u',
+    'https://iptv-org.github.io/iptv/index.m3u',
+]
+
+def download_playlist(url=None):
+    import urllib.request
+    raw = p('IPTV_MEGA_PLAYLIST.m3u')
+    all_lines = ['#EXTM3U\n']
+    for src_url in SOURCES:
+        try:
+            print(' -> Скачивание:', src_url.split('/')[-1])
+            tmp = p('tmp_src.m3u')
+            urllib.request.urlretrieve(src_url, tmp)
+            with open(tmp, encoding='utf-8', errors='ignore') as f:
+                lines = f.readlines()
+                if lines and lines[0].startswith('#EXTM3U'):
+                    all_lines.extend(lines[1:])
+                else:
+                    all_lines.extend(lines)
+        except Exception as e:
+            print('    Ошибка:', e)
+    with open(raw, 'w', encoding='utf-8') as f:
+        f.writelines(all_lines)
+    print('Объединено %d источников в IPTV_MEGA_PLAYLIST.m3u' % len(SOURCES))
+    return True
+
+def _old_download_playlist_stub(url=None):
     """Скачивает плейлист из интернета"""
     import urllib.request
     print(f'Скачивание: {url}')
