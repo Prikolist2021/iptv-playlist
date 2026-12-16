@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Два плейлиста из одного репозитория:
-  без флага : авто-режим  -> ru_sorted.m3u + README.md  (это делает GitHub Actions)
-  --audio   : проверенный -> ru_live.m3u (локально на ПК, ffprobe);
-              README.md и ru_sorted.m3u НЕ трогает.
-"""
-import os, sys, shutil
+"""Два плейлиста + прогресс-бар проверки доступности."""
+import os, sys, shutil, time
 from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 os.environ['IPTV_DIR'] = os.path.expanduser('~/iptv')
@@ -31,15 +27,21 @@ https://raw.githubusercontent.com/Prikolist2021/iptv-playlist/main/ru_live.m3u
 
 ## Что внутри
 
-- Источник: IPTV_MEGA_PLAYLIST.m3u, скачивается автоматически.
+- Источники: 3 плейлиста (IPTVRU2026 + ngrch + iptv-org), ~20000 каналов.
 - Фильтр: только русскоязычные РФ / Беларусь / Украина.
-- Убрано: зарубежные без русской дорожки, региональные, врезки,
-  таймшифты, веб-камеры, 18+, дубликаты (оставлено лучшее качество).
-- В проверенном дополнительно убраны мёртвые (404/410) и без звука.
-  Геоблок/таймаут НЕ считается смертью — такие каналы остаются.
+- Убрано: зарубежные, региональные, веб-камеры, 18+, дубликаты.
+- В проверенном дополнительно убраны мёртвые (404/410).
+  Геоблок/таймаут НЕ считается смертью.
 
 Требования: Python 3.6+; для проверенного additionally ffmpeg.
 """
+
+def progress_bar(done, total, width=40):
+    pct = done / total if total else 1
+    filled = int(width * pct)
+    bar = '=' * filled + '>' + ' ' * (width - filled - 1)
+    sys.stdout.write('\r  [%s] %d%% (%d/%d)' % (bar, int(pct*100), done, total))
+    sys.stdout.flush()
 
 def main():
     now = datetime.now(timezone.utc)
@@ -51,17 +53,26 @@ def main():
 
     if AUDIO:
         if not shutil.which('ffprobe'):
-            print('ОШИБКА: нет ffprobe. Установи: sudo apt install ffmpeg'); return 1
+            print('ОШИБКА: нет ffprobe. sudo apt install ffmpeg'); return 1
         items = load(p('ru_sorted.m3u'))
-        print('Проверка доступности: %d каналов, 16 потоков...' % len(items))
-        with ThreadPoolExecutor(16) as ex:
-            res = list(ex.map(probe, items))
+        total = len(items)
+        print('Проверка доступности: %d каналов, 16 потоков...' % total)
         publish, dropped = [], []
-        for it, (st, err) in zip(items, res):
-            if st in ('ok', 'blocked', 'timeout'):
-                publish.append(it)
-            else:
-                dropped.append('%s | %s | %s' % (st, it['name'], it['url']))
+        done = 0
+        t0 = time.time()
+        with ThreadPoolExecutor(16) as ex:
+            futures = {ex.submit(probe, it): it for it in items}
+            for future in as_completed(futures):
+                it = futures[future]
+                st, err = future.result()
+                if st in ('ok', 'blocked', 'timeout'):
+                    publish.append(it)
+                else:
+                    dropped.append('%s | %s | %s' % (st, it['name'], it['url']))
+                done += 1
+                progress_bar(done, total)
+        elapsed = time.time() - t0
+        print('\n  Готово за %.1f сек' % elapsed)
         save(p('ru_publish.m3u'), publish)
         with open(p('audio_dropped.txt'), 'w', encoding='utf-8') as f:
             f.write('\n'.join(dropped) + '\n')
